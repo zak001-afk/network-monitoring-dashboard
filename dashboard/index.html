@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Network Monitor</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <section id="login-view" class="card narrow" hidden>
+    <h1>Network Monitor</h1>
+    <form id="login-form" autocomplete="on">
+      <label>Username <input id="username" name="username" autocomplete="username" required></label>
+      <label>Password <input id="password" name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit">Sign in</button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </section>
+
+  <main id="app-view" hidden>
+    <header>
+      <h1>Network Monitor</h1>
+      <div class="who"><span id="who"></span> <button id="logout" class="secondary">Sign out</button></div>
+    </header>
+
+    <section class="summary">
+      <div class="stat up"><span id="n-up">0</span> up</div>
+      <div class="stat down"><span id="n-down">0</span> down</div>
+      <div class="stat unknown"><span id="n-unknown">0</span> pending</div>
+      <div class="updated" id="updated"></div>
+    </section>
+
+    <section class="card">
+      <h2>Devices</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Status</th><th>Name</th><th>Host</th><th>Check</th><th>Latency</th>
+                <th>Uptime 24h</th><th>Last check</th><th class="admin-only"></th></tr>
+          </thead>
+          <tbody id="devices"></tbody>
+        </table>
+      </div>
+      <p id="no-devices" class="muted" hidden>No devices yet.</p>
+    </section>
+
+    <section class="card admin-only" hidden>
+      <h2>Add a device</h2>
+      <form id="add-form" class="inline">
+        <input id="d-name" placeholder="Name" maxlength="64" required>
+        <input id="d-host" placeholder="IP or host name" maxlength="253" required>
+        <select id="d-type"><option value="ping">Ping</option><option value="tcp">TCP port</option></select>
+        <input id="d-port" type="number" min="1" max="65535" placeholder="Port" hidden>
+        <button type="submit">Add</button>
+      </form>
+      <p id="add-error" class="error" role="alert"></p>
+    </section>
+
+    <section class="card">
+      <h2>Recent incidents</h2>
+      <ul id="incidents" class="incidents"></ul>
+      <p id="no-incidents" class="muted" hidden>No incidents recorded.</p>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
