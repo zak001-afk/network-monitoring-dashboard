@@ -1,0 +1,157 @@
+import pytest
+
+from nmd import db
+from nmd.alerts import build_message, format_duration
+from nmd.checks import CheckResult
+from nmd.collector import run_once
+from nmd.config import ConfigError, Settings, load_settings
+
+
+@pytest.fixture
+def conn(tmp_path):
+    path = str(tmp_path / "t.db")
+    db.init_db(path)
+    c = db.connect(path)
+    yield c
+    c.close()
+
+
+def make_checker(sequence):
+    """Returns a check function that answers from a list: True = reply, False = no reply."""
+    answers = iter(sequence)
+
+    def check(device, ping_timeout, tcp_timeout):
+        ok = next(answers)
+        return CheckResult(ok=ok, latency_ms=5.0 if ok else None, error=None if ok else "no reply")
+
+    return check
+
+
+def test_down_only_after_threshold_and_alert_once(conn):
+    dev = db.add_device(conn, "router", "192.168.1.1", "ping")
+    settings = Settings(fail_threshold=3)
+    events = []
+    check = make_checker([True, False, False, False, False, False])
+
+    run_once(conn, settings, events.append, check, now=100)  # up
+    assert db.get_device(conn, dev)["status"] == "up"
+    run_once(conn, settings, events.append, check, now=110)  # fail 1
+    run_once(conn, settings, events.append, check, now=120)  # fail 2
+    assert db.get_device(conn, dev)["status"] == "up" and events == []
+    run_once(conn, settings, events.append, check, now=130)  # fail 3 -> down
+    assert db.get_device(conn, dev)["status"] == "down"
+    assert [e["type"] for e in events] == ["down"]
+    run_once(conn, settings, events.append, check, now=140)  # still down, no second alert
+    run_once(conn, settings, events.append, check, now=150)
+    assert len(events) == 1
+    assert len(db.list_incidents(conn)) == 1
+
+
+def test_recovery_alert_and_incident_closed(conn):
+    dev = db.add_device(conn, "router", "192.168.1.1", "ping")
+    settings = Settings(fail_threshold=2)
+    events = []
+    check = make_checker([True, False, False, True])
+    for t in (100, 110, 120, 200):
+        run_once(conn, settings, events.append, check, now=t)
+    assert [e["type"] for e in events] == ["down", "recovered"]
+    assert events[1]["downtime_seconds"] == 80  # 200 - 120
+    incident = db.list_incidents(conn)[0]
+    assert incident["started_at"] == 120 and incident["ended_at"] == 200
+    assert db.get_device(conn, dev)["status"] == "up"
+
+
+def test_single_lost_packet_does_not_alert(conn):
+    db.add_device(conn, "router", "192.168.1.1", "ping")
+    events = []
+    check = make_checker([True, False, True, True])
+    for t in (1, 2, 3, 4):
+        run_once(conn, Settings(fail_threshold=3), events.append, check, now=t)
+    assert events == []
+
+
+def test_new_device_that_never_answers_goes_down_after_threshold(conn):
+    dev = db.add_device(conn, "ghost", "10.9.9.9", "ping")
+    events = []
+    check = make_checker([False, False, False])
+    for t in (1, 2, 3):
+        run_once(conn, Settings(fail_threshold=3), events.append, check, now=t)
+    assert db.get_device(conn, dev)["status"] == "down" and len(events) == 1
+
+
+def test_crashing_check_and_crashing_notifier_do_not_stop_monitoring(conn):
+    db.add_device(conn, "a", "10.0.0.1", "ping")
+    db.add_device(conn, "b", "10.0.0.2", "ping")
+
+    def check(device, p, t):
+        if device["name"] == "a":
+            raise RuntimeError("bug")
+        return CheckResult(ok=True, latency_ms=1.0)
+
+    def bad_notify(event):
+        raise RuntimeError("smtp exploded")
+
+    assert run_once(conn, Settings(fail_threshold=1), bad_notify, check, now=5) == 2
+    states = {r["name"]: r["status"] for r in db.list_devices(conn)}
+    assert states == {"a": "down", "b": "up"}
+
+
+def test_history_uptime_and_prune(conn):
+    dev = db.add_device(conn, "r", "10.0.0.1", "ping")
+    check = make_checker([True, True, True, False])
+    for t in (100, 200, 300, 400):
+        run_once(conn, Settings(fail_threshold=9), lambda e: None, check, now=t)
+    assert db.uptime_percent(conn, dev, 0) == 75.0
+    assert len(db.device_history(conn, dev, 10)) == 4
+    assert db.prune_checks(conn, 250) == 2
+    assert len(db.device_history(conn, dev, 10)) == 2
+
+
+def test_disabled_devices_are_skipped(conn):
+    dev = db.add_device(conn, "r", "10.0.0.1", "ping")
+    conn.execute("UPDATE devices SET enabled=0 WHERE id=?", (dev,))
+    conn.commit()
+    assert run_once(conn, Settings(), lambda e: None, make_checker([]), now=1) == 0
+
+
+def test_deleting_device_removes_its_data(conn):
+    dev = db.add_device(conn, "r", "10.0.0.1", "ping")
+    run_once(conn, Settings(fail_threshold=1), lambda e: None, make_checker([False]), now=1)
+    assert db.delete_device(conn, dev)
+    assert conn.execute("SELECT COUNT(*) FROM checks").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM incidents").fetchone()[0] == 0
+
+
+def test_users_unique_and_role_checked(conn):
+    db.add_user(conn, "alice", "hash", "admin")
+    with pytest.raises(Exception):
+        db.add_user(conn, "alice", "hash", "viewer")
+    with pytest.raises(Exception):
+        db.add_user(conn, "bob", "hash", "superuser")
+
+
+def test_alert_messages():
+    subject, body = build_message({"type": "down", "device": "router", "host": "10.0.0.1",
+                                   "ts": 0, "downtime_seconds": None})
+    assert subject == "[DOWN] router" and "10.0.0.1" in body
+    subject, body = build_message({"type": "recovered", "device": "router", "host": "10.0.0.1",
+                                   "ts": 0, "downtime_seconds": 3700})
+    assert subject == "[RECOVERED] router" and "1h 1m" in body
+    assert format_duration(45) == "45s" and format_duration(125) == "2m 5s"
+
+
+def test_config_defaults_and_validation():
+    s = load_settings({})
+    assert s.fail_threshold == 3 and not s.email_enabled
+    with pytest.raises(ConfigError):
+        load_settings({}, require_secret=True)
+    with pytest.raises(ConfigError):
+        load_settings({"NMD_SECRET_KEY": "short"}, require_secret=True)
+    with pytest.raises(ConfigError):
+        load_settings({"NMD_CHECK_INTERVAL": "abc"})
+    with pytest.raises(ConfigError):
+        load_settings({"NMD_CHECK_INTERVAL": "0"})
+    ok = load_settings({"NMD_SECRET_KEY": "k" * 32, "NMD_SMTP_HOST": "smtp.x.com",
+                        "NMD_ALERT_FROM": "a@x.com", "NMD_ALERT_TO": "b@x.com, c@x.com"},
+                       require_secret=True)
+    assert ok.email_enabled and ok.alert_to == ("b@x.com", "c@x.com")
