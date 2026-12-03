@@ -1,0 +1,28 @@
+services:
+  api:
+    build: .
+    env_file: .env
+    environment:
+      NMD_DB_PATH: /data/nmd.db
+    volumes:
+      - nmd-data:/data
+    # Bound to localhost only. In phase 6 an Nginx reverse proxy with HTTPS
+    # will sit in front of it.
+    ports:
+      - "127.0.0.1:8000:8000"
+    restart: unless-stopped
+
+  collector:
+    build: .
+    command: ["python", "-m", "nmd.collector"]
+    env_file: .env
+    environment:
+      NMD_DB_PATH: /data/nmd.db
+    volumes:
+      - nmd-data:/data
+    cap_add:
+      - NET_RAW   # allows the ping command to send ICMP
+    restart: unless-stopped
+
+volumes:
+  nmd-data:
