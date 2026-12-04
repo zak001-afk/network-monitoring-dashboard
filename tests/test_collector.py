@@ -169,3 +169,25 @@ def test_load_dotenv(tmp_path):
     assert env["NMD_ALERT_TO"] == "a@x.com"
     assert env["NMD_FAIL_THRESHOLD"] == "2"
     load_dotenv(str(tmp_path / "missing.env"), env)  # no crash
+
+
+def test_connection_can_be_used_from_another_thread(tmp_path):
+    """The web server may create a connection in one thread and use it in another."""
+    import threading
+
+    path = str(tmp_path / "t.db")
+    db.init_db(path)
+    c = db.connect(path)
+    errors = []
+
+    def use():
+        try:
+            db.list_devices(c)
+            c.close()
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    t = threading.Thread(target=use)
+    t.start()
+    t.join()
+    assert errors == []

@@ -68,7 +68,10 @@ def init_db(path: str) -> None:
 
 
 def connect(path: str) -> sqlite3.Connection:
-    conn = sqlite3.connect(path, timeout=10)
+    # check_same_thread=False: the web framework may set up a request's connection on
+    # one worker thread and use it on another. Each connection belongs to a single
+    # request and is never used by two threads at once, so this is safe.
+    conn = sqlite3.connect(path, timeout=10, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
