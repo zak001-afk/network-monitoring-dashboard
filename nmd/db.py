@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS checks (
     error       TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_checks_device_ts ON checks(device_id, ts);
+CREATE INDEX IF NOT EXISTS idx_checks_ts ON checks(ts);
 
 CREATE TABLE IF NOT EXISTS incidents (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,

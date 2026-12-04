@@ -43,6 +43,8 @@ def test_upgrade_keeps_existing_data_and_adds_columns(tmp_path):
     assert {"loss_pct", "jitter_ms"} <= columns(conn, "checks")
     assert {"degraded", "consecutive_bad", "latency_warn_ms", "loss_warn_pct",
             "last_loss_pct", "last_jitter_ms"} <= columns(conn, "devices")
+    indexes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    assert "idx_checks_ts" in indexes  # used by the retention cleanup
     assert db.get_user(conn, "admin")["role"] == "admin"
     device = db.get_device(conn, 1)
     assert device["name"] == "router" and device["degraded"] == 0 and device["latency_warn_ms"] is None
