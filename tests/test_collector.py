@@ -21,8 +21,12 @@ def make_checker(sequence):
     answers = iter(sequence)
 
     def check(device, ping_timeout, tcp_timeout):
-        ok = next(answers)
-        return CheckResult(ok=ok, latency_ms=5.0 if ok else None, error=None if ok else "no reply")
+        item = next(answers)
+        if isinstance(item, CheckResult):
+            return item
+        ok = item
+        return CheckResult(ok=ok, latency_ms=5.0 if ok else None, error=None if ok else "no reply",
+                           loss_pct=0.0 if ok else 100.0)
 
     return check
 
@@ -143,6 +147,7 @@ def test_alert_messages():
 def test_config_defaults_and_validation():
     s = load_settings({})
     assert s.fail_threshold == 3 and not s.email_enabled
+    assert (s.latency_warn_ms, s.loss_warn_pct, s.degraded_threshold) == (100, 20, 3)
     with pytest.raises(ConfigError):
         load_settings({}, require_secret=True)
     with pytest.raises(ConfigError):
@@ -191,3 +196,90 @@ def test_connection_can_be_used_from_another_thread(tmp_path):
     t.start()
     t.join()
     assert errors == []
+
+
+def slow(ms=250.0, loss=0.0):
+    return CheckResult(ok=True, latency_ms=ms, loss_pct=loss, jitter_ms=1.0)
+
+
+def fast():
+    return CheckResult(ok=True, latency_ms=5.0, loss_pct=0.0, jitter_ms=0.5)
+
+
+def test_degraded_after_threshold_then_normal_on_first_good_check(conn):
+    dev = db.add_device(conn, "wan", "10.0.0.1", "ping")
+    settings = Settings(degraded_threshold=3, latency_warn_ms=100)
+    events = []
+    check = make_checker([fast(), slow(), slow(), slow(), slow(), fast()])
+
+    run_once(conn, settings, events.append, check, now=1)
+    run_once(conn, settings, events.append, check, now=2)  # bad 1
+    run_once(conn, settings, events.append, check, now=3)  # bad 2
+    assert events == [] and not db.get_device(conn, dev)["degraded"]
+    run_once(conn, settings, events.append, check, now=4)  # bad 3 -> degraded
+    assert [e["type"] for e in events] == ["degraded"]
+    assert "latency 250 ms (limit 100 ms)" in events[0]["detail"]
+    assert db.get_device(conn, dev)["degraded"] == 1 and db.get_device(conn, dev)["status"] == "up"
+    run_once(conn, settings, events.append, check, now=5)  # still bad: no second alert
+    assert len(events) == 1
+    run_once(conn, settings, events.append, check, now=6)  # good -> normal
+    assert [e["type"] for e in events] == ["degraded", "normal"]
+    assert db.get_device(conn, dev)["degraded"] == 0
+
+
+def test_packet_loss_alone_can_degrade(conn):
+    dev = db.add_device(conn, "wifi", "10.0.0.2", "ping")
+    settings = Settings(degraded_threshold=2, loss_warn_pct=20)
+    events = []
+    check = make_checker([slow(ms=5.0, loss=25.0)] * 2)
+    run_once(conn, settings, events.append, check, now=1)
+    run_once(conn, settings, events.append, check, now=2)
+    assert events[0]["type"] == "degraded" and "packet loss 25% (limit 20%)" in events[0]["detail"]
+    assert db.get_device(conn, dev)["last_loss_pct"] == 25.0
+
+
+def test_one_bad_check_in_between_resets_the_count(conn):
+    db.add_device(conn, "wan", "10.0.0.1", "ping")
+    events = []
+    check = make_checker([slow(), slow(), fast(), slow(), slow()])
+    for t in range(1, 6):
+        run_once(conn, Settings(degraded_threshold=3), events.append, check, now=t)
+    assert events == []
+
+
+def test_per_device_limits_override_the_defaults(conn):
+    dev = db.add_device(conn, "satellite", "10.0.0.9", "ping")
+    db.set_thresholds(conn, dev, 800.0, None)  # this link is slow by nature
+    events = []
+    check = make_checker([slow(ms=500.0)] * 3)
+    for t in (1, 2, 3):
+        run_once(conn, Settings(degraded_threshold=3, latency_warn_ms=100), events.append, check, now=t)
+    assert events == []  # 500 ms is fine for this device (limit 800)
+
+
+def test_going_down_clears_degraded_and_does_not_send_normal(conn):
+    dev = db.add_device(conn, "wan", "10.0.0.1", "ping")
+    settings = Settings(degraded_threshold=1, fail_threshold=2)
+    events = []
+    check = make_checker([slow(), False, False, fast()])
+    for t in (1, 2, 3, 4):
+        run_once(conn, settings, events.append, check, now=t)
+    assert [e["type"] for e in events] == ["degraded", "down", "recovered"]
+    assert db.get_device(conn, dev)["degraded"] == 0
+
+
+def test_metrics_are_stored_per_check(conn):
+    dev = db.add_device(conn, "wan", "10.0.0.1", "ping")
+    run_once(conn, Settings(), lambda e: None, make_checker([slow(ms=20.0, loss=25.0)]), now=1)
+    row = db.device_history(conn, dev, 1)[0]
+    assert row["latency_ms"] == 20.0
+    assert conn.execute("SELECT loss_pct, jitter_ms FROM checks").fetchone()[:] == (25.0, 1.0)
+
+
+def test_degraded_and_normal_alert_messages():
+    subject, body = build_message({"type": "degraded", "device": "wan", "host": "10.0.0.1", "ts": 0,
+                                   "downtime_seconds": None, "detail": "latency 250 ms (limit 100 ms)"})
+    assert subject == "[DEGRADED] wan" and "latency 250 ms" in body
+    subject, body = build_message({"type": "normal", "device": "wan", "host": "10.0.0.1", "ts": 0,
+                                   "downtime_seconds": None, "detail": None})
+    assert subject == "[NORMAL] wan"

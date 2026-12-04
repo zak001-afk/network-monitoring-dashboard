@@ -3,7 +3,9 @@ writing another function with the same `notify(event)` shape.
 
 An event is a dict:
     {"type": "down" | "recovered", "device": str, "host": str, "ts": int,
-     "downtime_seconds": int | None}
+     "downtime_seconds": int | None, "detail": str | None}
+
+Event types: "down", "recovered", "degraded" (slow or lossy), "normal" (degraded cleared).
 """
 import logging
 import smtplib
@@ -35,6 +37,15 @@ def build_message(event: Dict) -> tuple:
         subject = f"[DOWN] {event['device']}"
         body = (f"Device {event['device']} ({event['host']}) is not responding.\n"
                 f"Detected at: {when}\n")
+    elif event["type"] == "degraded":
+        subject = f"[DEGRADED] {event['device']}"
+        body = (f"Device {event['device']} ({event['host']}) is reachable but performing badly.\n"
+                f"Problem: {event.get('detail') or 'above warning limits'}\n"
+                f"Detected at: {when}\n")
+    elif event["type"] == "normal":
+        subject = f"[NORMAL] {event['device']}"
+        body = (f"Device {event['device']} ({event['host']}) is performing normally again.\n"
+                f"Back to normal at: {when}\n")
     else:
         subject = f"[RECOVERED] {event['device']}"
         body = (f"Device {event['device']} ({event['host']}) is back online.\n"
