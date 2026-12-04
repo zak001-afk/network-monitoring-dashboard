@@ -52,6 +52,36 @@ CREATE INDEX IF NOT EXISTS idx_incidents_device ON incidents(device_id);
 """
 
 
+# Columns added after the first release. They are added with ALTER TABLE if missing,
+# both for brand-new databases and for databases created by an older version, so an
+# upgrade never loses existing devices, users or history.
+_EXTRA_COLUMNS = {
+    "checks": [
+        ("loss_pct", "REAL"),
+        ("jitter_ms", "REAL"),
+    ],
+    "devices": [
+        ("degraded", "INTEGER NOT NULL DEFAULT 0"),
+        ("consecutive_bad", "INTEGER NOT NULL DEFAULT 0"),
+        ("latency_warn_ms", "REAL"),
+        ("loss_warn_pct", "REAL"),
+        ("last_loss_pct", "REAL"),
+        ("last_jitter_ms", "REAL"),
+    ],
+}
+
+# range name -> (seconds covered, bucket size in seconds)
+METRIC_RANGES = {"1h": (3600, 60), "24h": (86400, 300), "7d": (604800, 1800)}
+
+
+def _ensure_columns(conn) -> None:
+    for table, columns in _EXTRA_COLUMNS.items():  # names come from the constant above
+        existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+        for name, declaration in columns:
+            if name not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}")
+
+
 def init_db(path: str) -> None:
     """Create the database file and tables if they do not exist."""
     import os
@@ -62,6 +92,7 @@ def init_db(path: str) -> None:
     try:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA)
+        _ensure_columns(conn)
         conn.commit()
     finally:
         conn.close()
@@ -124,27 +155,39 @@ def delete_device(conn, device_id: int) -> bool:
 # ---- checks and state ------------------------------------------------------
 
 def record_check(conn, device_id: int, ts: int, ok: bool, latency_ms: Optional[float],
-                 error: Optional[str]) -> None:
+                 error: Optional[str], loss_pct: Optional[float] = None,
+                 jitter_ms: Optional[float] = None) -> None:
     conn.execute(
-        "INSERT INTO checks (device_id, ts, ok, latency_ms, error) VALUES (?, ?, ?, ?, ?)",
-        (device_id, ts, 1 if ok else 0, latency_ms, error),
+        "INSERT INTO checks (device_id, ts, ok, latency_ms, error, loss_pct, jitter_ms) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (device_id, ts, 1 if ok else 0, latency_ms, error, loss_pct, jitter_ms),
     )
 
 
 def update_device_state(conn, device_id: int, *, status: str, failures: int, ts: int,
-                        latency_ms: Optional[float], status_changed: bool) -> None:
+                        latency_ms: Optional[float], status_changed: bool,
+                        degraded: int = 0, consecutive_bad: int = 0,
+                        loss_pct: Optional[float] = None,
+                        jitter_ms: Optional[float] = None) -> None:
+    values = [status, failures, ts, latency_ms, loss_pct, jitter_ms, degraded, consecutive_bad]
+    sql = ("UPDATE devices SET status=?, consecutive_failures=?, last_checked=?, "
+           "last_latency_ms=?, last_loss_pct=?, last_jitter_ms=?, degraded=?, "
+           "consecutive_bad=?")
     if status_changed:
-        conn.execute(
-            "UPDATE devices SET status=?, consecutive_failures=?, last_checked=?, "
-            "last_latency_ms=?, status_since=? WHERE id=?",
-            (status, failures, ts, latency_ms, ts, device_id),
-        )
-    else:
-        conn.execute(
-            "UPDATE devices SET status=?, consecutive_failures=?, last_checked=?, "
-            "last_latency_ms=? WHERE id=?",
-            (status, failures, ts, latency_ms, device_id),
-        )
+        sql += ", status_since=?"
+        values.append(ts)
+    conn.execute(sql + " WHERE id=?", values + [device_id])
+
+
+def set_thresholds(conn, device_id: int, latency_warn_ms: Optional[float],
+                   loss_warn_pct: Optional[float]) -> bool:
+    """Set per-device warning limits. None means "use the global default"."""
+    cur = conn.execute(
+        "UPDATE devices SET latency_warn_ms=?, loss_warn_pct=? WHERE id=?",
+        (latency_warn_ms, loss_warn_pct, device_id),
+    )
+    conn.commit()
+    return cur.rowcount > 0
 
 
 def open_incident(conn, device_id: int, ts: int) -> int:
@@ -195,3 +238,31 @@ def prune_checks(conn, older_than_ts: int) -> int:
     cur = conn.execute("DELETE FROM checks WHERE ts < ?", (older_than_ts,))
     conn.commit()
     return cur.rowcount
+
+
+def device_metrics(conn, device_id: int, range_name: str, now: Optional[int] = None):
+    """Check results grouped into time buckets, for drawing graphs.
+
+    Returns a list of dicts: t (bucket start), latency_avg, latency_max, loss_pct,
+    jitter_ms, uptime_pct, samples. Unknown range names fall back to 24h.
+    """
+    seconds, bucket = METRIC_RANGES.get(range_name, METRIC_RANGES["24h"])
+    now = int(now if now is not None else time.time())
+    rows = conn.execute(
+        "SELECT (ts / ?) * ? AS t, "
+        "       AVG(latency_ms) AS latency_avg, MAX(latency_ms) AS latency_max, "
+        "       AVG(loss_pct) AS loss_pct, AVG(jitter_ms) AS jitter_ms, "
+        "       100.0 * SUM(ok) / COUNT(*) AS uptime_pct, COUNT(*) AS samples "
+        "FROM checks WHERE device_id = ? AND ts >= ? GROUP BY t ORDER BY t",
+        (bucket, bucket, device_id, now - seconds),
+    ).fetchall()
+
+    def rounded(value, digits=2):
+        return None if value is None else round(value, digits)
+
+    return [
+        {"t": r["t"], "latency_avg": rounded(r["latency_avg"]), "latency_max": rounded(r["latency_max"]),
+         "loss_pct": rounded(r["loss_pct"], 1), "jitter_ms": rounded(r["jitter_ms"]),
+         "uptime_pct": rounded(r["uptime_pct"], 1), "samples": r["samples"]}
+        for r in rows
+    ]
