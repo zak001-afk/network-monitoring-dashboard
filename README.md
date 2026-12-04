@@ -71,6 +71,10 @@ Open <http://127.0.0.1:8000>, sign in, and add devices.
 Requires Python 3.10+ (on Windows, tick **Add python.exe to PATH** in the installer) and
 the `ping` command. The app reads settings from the `.env` file in the project folder.
 
+On Windows, after the one-time setup below, you can double-click **`start-dashboard.cmd`**
+instead of starting the two programs by hand. It opens the collector and the API in two
+windows and opens <http://127.0.0.1:8000>. Close those two windows to stop them.
+
 ```bash
 python -m venv .venv
 .venv\Scripts\activate          # Windows (cmd)   |   Linux/macOS: source .venv/bin/activate
