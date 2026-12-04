@@ -43,3 +43,9 @@ class DeviceIn(BaseModel):
 class LoginIn(BaseModel):
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=256)
+
+
+class ThresholdsIn(BaseModel):
+    """Per-device warning limits. A value of null means "use the global default"."""
+    latency_warn_ms: Optional[float] = Field(default=None, gt=0, le=60000)
+    loss_warn_pct: Optional[float] = Field(default=None, ge=0, le=100)

@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import db
 from .config import Settings, load_settings
-from .schemas import DeviceIn, LoginIn
+from .schemas import DeviceIn, LoginIn, ThresholdsIn
 from .security import DUMMY_HASH, LoginLimiter, create_token, decode_token, verify_password
 
 DASHBOARD_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dashboard")
@@ -30,10 +30,14 @@ SECURITY_HEADERS = {
 
 
 def _device_dict(row, uptime: Optional[float]) -> dict:
+    # "degraded" is a flag on an up device; the API presents it as its own status.
+    status = "degraded" if row["status"] == "up" and row["degraded"] else row["status"]
     return {
         "id": row["id"], "name": row["name"], "host": row["host"],
-        "check_type": row["check_type"], "port": row["port"], "status": row["status"],
+        "check_type": row["check_type"], "port": row["port"], "status": status,
         "last_checked": row["last_checked"], "latency_ms": row["last_latency_ms"],
+        "loss_pct": row["last_loss_pct"], "jitter_ms": row["last_jitter_ms"],
+        "latency_warn_ms": row["latency_warn_ms"], "loss_warn_pct": row["loss_warn_pct"],
         "status_since": row["status_since"], "uptime_24h": uptime,
     }
 
@@ -106,9 +110,9 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
     @app.get("/api/summary")
     def summary(user=Depends(current_user), conn: sqlite3.Connection = Depends(get_conn)):
-        counts = {"up": 0, "down": 0, "unknown": 0}
+        counts = {"up": 0, "degraded": 0, "down": 0, "unknown": 0}
         for row in db.list_devices(conn):
-            counts[row["status"]] += 1
+            counts[_device_dict(row, None)["status"]] += 1
         return {**counts, "total": sum(counts.values()), "server_time": int(time.time())}
 
     @app.get("/api/devices")
@@ -134,6 +138,35 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         if db.get_device(conn, device_id) is None:
             raise HTTPException(status_code=404, detail="Device not found")
         return [dict(r) for r in db.device_history(conn, device_id, limit)]
+
+    @app.get("/api/devices/{device_id}/metrics")
+    def metrics(device_id: int, range: str = "24h", user=Depends(current_user),
+                conn: sqlite3.Connection = Depends(get_conn)):
+        if range not in db.METRIC_RANGES:
+            raise HTTPException(status_code=400, detail="range must be one of: 1h, 24h, 7d")
+        row = db.get_device(conn, device_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Device not found")
+        seconds, bucket = db.METRIC_RANGES[range]
+        latency_limit = row["latency_warn_ms"]
+        if latency_limit is None:
+            latency_limit = settings.latency_warn_ms
+        loss_limit = row["loss_warn_pct"]
+        if loss_limit is None:
+            loss_limit = settings.loss_warn_pct
+        return {
+            "range": range, "seconds": seconds, "bucket_seconds": bucket,
+            "server_time": int(time.time()),
+            "latency_warn_ms": latency_limit, "loss_warn_pct": loss_limit,
+            "points": db.device_metrics(conn, device_id, range),
+        }
+
+    @app.put("/api/devices/{device_id}/thresholds")
+    def update_thresholds(device_id: int, body: ThresholdsIn, user=Depends(admin_only),
+                          conn: sqlite3.Connection = Depends(get_conn)):
+        if not db.set_thresholds(conn, device_id, body.latency_warn_ms, body.loss_warn_pct):
+            raise HTTPException(status_code=404, detail="Device not found")
+        return _device_dict(db.get_device(conn, device_id), None)
 
     @app.get("/api/incidents")
     def incidents(limit: int = 100, user=Depends(current_user),
