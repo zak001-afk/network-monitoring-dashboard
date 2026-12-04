@@ -64,3 +64,13 @@ def test_limiter_is_per_key_and_resettable():
     assert not limiter.is_locked("b", now=3)
     limiter.reset("a")
     assert not limiter.is_locked("a", now=3)
+
+
+def test_limiter_memory_is_bounded():
+    """Many different usernames must not grow the limiter without limit."""
+    limiter = LoginLimiter(max_failures=1, window=300, max_keys=3)
+    for i in range(10):
+        limiter.record_failure(f"user{i}", now=1)
+    assert len(limiter._failures) <= 3
+    assert limiter.is_locked("user9", now=2)      # newest keys are kept
+    assert not limiter.is_locked("user0", now=2)  # oldest keys were dropped

@@ -77,11 +77,16 @@ def decode_token(token: str, secret: str) -> Optional[str]:
 
 
 class LoginLimiter:
-    """Lock a key after `max_failures` failed attempts within `window` seconds."""
+    """Lock a key after `max_failures` failed attempts within `window` seconds.
 
-    def __init__(self, max_failures: int = 5, window: int = 300):
+    The dictionary is capped at `max_keys` so that an attacker cannot grow it
+    without limit by trying many different usernames.
+    """
+
+    def __init__(self, max_failures: int = 5, window: int = 300, max_keys: int = 10_000):
         self.max_failures = max_failures
         self.window = window
+        self.max_keys = max_keys
         self._failures: Dict[str, List[float]] = {}
         self._lock = threading.Lock()
 
@@ -92,6 +97,11 @@ class LoginLimiter:
         else:
             self._failures.pop(key, None)
         return recent
+
+    def _drop_expired(self, now: float) -> None:
+        for key in list(self._failures):
+            if not any(now - t < self.window for t in self._failures[key]):
+                del self._failures[key]
 
     def is_locked(self, key: str, now: Optional[float] = None) -> bool:
         now = time.time() if now is None else now
@@ -104,6 +114,11 @@ class LoginLimiter:
             recent = self._recent(key, now)
             recent.append(now)
             self._failures[key] = recent
+            if len(self._failures) > self.max_keys:
+                self._drop_expired(now)
+                # Still too many: drop the oldest keys (dict keeps insertion order).
+                while len(self._failures) > self.max_keys:
+                    self._failures.pop(next(iter(self._failures)))
 
     def reset(self, key: str) -> None:
         with self._lock:
