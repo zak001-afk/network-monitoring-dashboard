@@ -1,6 +1,6 @@
 import pytest
 
-from nmd import db
+from nmd import collector, db
 from nmd.alerts import build_message, format_duration
 from nmd.checks import CheckResult
 from nmd.collector import run_once
@@ -100,6 +100,26 @@ def test_crashing_check_and_crashing_notifier_do_not_stop_monitoring(conn):
     assert states == {"a": "down", "b": "up"}
 
 
+def test_one_failing_device_does_not_stop_the_round(conn, monkeypatch):
+    """If storing one device fails, the other devices must still be recorded."""
+    db.add_device(conn, "a", "10.0.0.1", "ping")
+    db.add_device(conn, "b", "10.0.0.2", "ping")
+    real_process_result = collector.process_result
+
+    def flaky(conn_, device, result, now, settings, notify):
+        if device["name"] == "a":
+            raise RuntimeError("database problem")
+        return real_process_result(conn_, device, result, now, settings, notify)
+
+    monkeypatch.setattr(collector, "process_result", flaky)
+    assert run_once(conn, Settings(), lambda e: None, make_checker([True, True]), now=5) == 2
+
+    states = {r["name"]: r["status"] for r in db.list_devices(conn)}
+    assert states == {"a": "unknown", "b": "up"}
+    a_id = db.list_devices(conn)[0]["id"]
+    assert db.device_history(conn, a_id, 10) == []
+
+
 def test_history_uptime_and_prune(conn):
     dev = db.add_device(conn, "r", "10.0.0.1", "ping")
     check = make_checker([True, True, True, False])
@@ -148,6 +168,8 @@ def test_config_defaults_and_validation():
     s = load_settings({})
     assert s.fail_threshold == 3 and not s.email_enabled
     assert (s.latency_warn_ms, s.loss_warn_pct, s.degraded_threshold) == (100, 20, 3)
+    # 0% is a valid loss limit: warn on any packet loss at all.
+    assert load_settings({"NMD_LOSS_WARN_PCT": "0"}).loss_warn_pct == 0
     with pytest.raises(ConfigError):
         load_settings({}, require_secret=True)
     with pytest.raises(ConfigError):

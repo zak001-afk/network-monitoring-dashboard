@@ -125,7 +125,11 @@ def run_once(conn, settings: Settings, notify: Callable[[Dict], None],
 
     stamp = int(time.time()) if now is None else now
     for device, result in zip(devices, results):
-        process_result(conn, device, result, stamp, settings, notify)
+        try:
+            process_result(conn, device, result, stamp, settings, notify)
+        except Exception:  # one bad device must not stop the others
+            conn.rollback()
+            log.exception("could not record result for %s", device["name"])
     return len(devices)
 
 

@@ -34,7 +34,7 @@ def load_dotenv(path: str = ".env", environ: Optional[dict] = None) -> None:
             environ[key] = value
 
 
-def _int(env: Mapping[str, str], name: str, default: int) -> int:
+def _int(env: Mapping[str, str], name: str, default: int, minimum: int = 1) -> int:
     raw = env.get(name, "").strip()
     if not raw:
         return default
@@ -42,8 +42,8 @@ def _int(env: Mapping[str, str], name: str, default: int) -> int:
         value = int(raw)
     except ValueError:
         raise ConfigError(f"{name} must be a whole number, got {raw!r}")
-    if value <= 0:
-        raise ConfigError(f"{name} must be greater than 0")
+    if value < minimum:
+        raise ConfigError(f"{name} must be at least {minimum}, got {value}")
     return value
 
 
@@ -93,7 +93,7 @@ def load_settings(env: Optional[Mapping[str, str]] = None, require_secret: bool 
         tcp_timeout=_int(env, "NMD_TCP_TIMEOUT", 3),
         retention_days=_int(env, "NMD_RETENTION_DAYS", 30),
         latency_warn_ms=_int(env, "NMD_LATENCY_WARN_MS", 100),
-        loss_warn_pct=_int(env, "NMD_LOSS_WARN_PCT", 20),
+        loss_warn_pct=_int(env, "NMD_LOSS_WARN_PCT", 20, minimum=0),
         degraded_threshold=_int(env, "NMD_DEGRADED_THRESHOLD", 3),
         smtp_host=env.get("NMD_SMTP_HOST", "").strip(),
         smtp_port=_int(env, "NMD_SMTP_PORT", 587),
