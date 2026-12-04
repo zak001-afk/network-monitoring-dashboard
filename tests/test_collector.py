@@ -155,3 +155,17 @@ def test_config_defaults_and_validation():
                         "NMD_ALERT_FROM": "a@x.com", "NMD_ALERT_TO": "b@x.com, c@x.com"},
                        require_secret=True)
     assert ok.email_enabled and ok.alert_to == ("b@x.com", "c@x.com")
+
+
+def test_load_dotenv(tmp_path):
+    from nmd.config import load_dotenv
+
+    f = tmp_path / ".env"
+    f.write_text('# comment\nNMD_SECRET_KEY=abc=def\nNMD_ALERT_TO="a@x.com"\n\nNMD_DB_PATH=\nBAD LINE\n'
+                 'NMD_FAIL_THRESHOLD=9\n', encoding="utf-8-sig")
+    env = {"NMD_FAIL_THRESHOLD": "2"}  # already set: must not be overridden
+    load_dotenv(str(f), env)
+    assert env["NMD_SECRET_KEY"] == "abc=def"
+    assert env["NMD_ALERT_TO"] == "a@x.com"
+    assert env["NMD_FAIL_THRESHOLD"] == "2"
+    load_dotenv(str(tmp_path / "missing.env"), env)  # no crash

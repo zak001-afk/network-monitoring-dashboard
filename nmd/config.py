@@ -10,6 +10,30 @@ class ConfigError(Exception):
     pass
 
 
+def load_dotenv(path: str = ".env", environ: Optional[dict] = None) -> None:
+    """Read KEY=VALUE lines from a .env file into the environment.
+
+    Variables that are already set are never overridden, so real environment
+    variables (for example from Docker) always win. Missing file is fine.
+    """
+    environ = os.environ if environ is None else environ
+    try:
+        with open(path, encoding="utf-8-sig") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        if key and key not in environ:
+            environ[key] = value
+
+
 def _int(env: Mapping[str, str], name: str, default: int) -> int:
     raw = env.get(name, "").strip()
     if not raw:
@@ -46,7 +70,9 @@ class Settings:
 
 
 def load_settings(env: Optional[Mapping[str, str]] = None, require_secret: bool = False) -> Settings:
-    env = os.environ if env is None else env
+    if env is None:
+        load_dotenv()
+        env = os.environ
     secret = env.get("NMD_SECRET_KEY", "").strip()
     if require_secret and len(secret) < MIN_SECRET_LENGTH:
         raise ConfigError(
