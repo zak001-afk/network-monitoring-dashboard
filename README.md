@@ -64,22 +64,30 @@ Open <http://127.0.0.1:8000>, sign in, and add devices.
 
 ## Run without Docker
 
-Requires Python 3.10+ and the `ping` command.
+Requires Python 3.10+ (on Windows, tick **Add python.exe to PATH** in the installer) and
+the `ping` command. The app reads settings from the `.env` file in the project folder.
 
 ```bash
 python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
+.venv\Scripts\activate          # Windows (cmd)   |   Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
 
-cp .env.example .env             # then edit it; export the variables or use your shell's env loader
-export NMD_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+copy .env.example .env           # Windows         |   Linux/macOS: cp .env.example .env
+# edit .env and set NMD_SECRET_KEY (generate one with the command below)
+python -c "import secrets; print(secrets.token_urlsafe(48))"
 
 python -m nmd.create_user admin --role admin
-python -m nmd.collector &        # the checker
+```
+
+Then start the two programs, each in its own terminal (activate the virtual environment
+in both):
+
+```bash
+python -m nmd.collector
 uvicorn nmd.api:create_app --factory --host 127.0.0.1 --port 8000
 ```
 
-On Windows PowerShell, set variables with `$env:NMD_SECRET_KEY = "..."`.
+Open <http://127.0.0.1:8000>.
 
 ## Email alerts
 
