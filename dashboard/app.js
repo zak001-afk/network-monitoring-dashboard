@@ -5,6 +5,7 @@
 
   var REFRESH_MS = 5000;
   var token = null, role = null, timer = null;
+  var selectedId = null, range = "24h";
 
   function $(id) { return document.getElementById(id); }
   function el(tag, text, cls) {
@@ -64,6 +65,8 @@
 
   function showLogin() {
     clearInterval(timer);
+    selectedId = null;
+    $("detail").hidden = true;
     $("app-view").hidden = true;
     $("login-view").hidden = false;
     $("password").value = "";
@@ -74,6 +77,7 @@
     $("app-view").hidden = false;
     var isAdmin = role === "admin";
     Array.prototype.forEach.call(document.querySelectorAll(".admin-only"), function (n) { n.hidden = !isAdmin; });
+    $("detail").hidden = selectedId === null;
     var name = ""; try { name = sessionStorage.getItem("nmd_user") || ""; } catch (e) { /* ignore */ }
     $("who").textContent = name + (role ? " (" + role + ")" : "");
     refresh();
@@ -83,21 +87,30 @@
 
   function refresh() {
     Promise.all([api("GET", "/api/summary"), api("GET", "/api/devices"), api("GET", "/api/incidents?limit=15")])
-      .then(function (r) { renderSummary(r[0]); renderDevices(r[1]); renderIncidents(r[2]); })
+      .then(function (r) { renderSummary(r[0]); renderDevices(r[1]); renderIncidents(r[2]); loadMetrics(); })
       .catch(function () { /* a failed refresh keeps the last data on screen */ });
   }
 
   function renderSummary(s) {
-    $("n-up").textContent = s.up; $("n-down").textContent = s.down; $("n-unknown").textContent = s.unknown;
+    $("n-up").textContent = s.up; $("n-degraded").textContent = s.degraded;
+    $("n-down").textContent = s.down; $("n-unknown").textContent = s.unknown;
     $("updated").textContent = "Updated " + new Date().toLocaleTimeString();
+  }
+
+  function fixed(value, digits, suffix) {
+    return value === null || value === undefined ? "-" : Number(value).toFixed(digits) + suffix;
   }
 
   function renderDevices(devices) {
     var body = $("devices");
     body.textContent = "";
     $("no-devices").hidden = devices.length > 0;
+    var stillThere = false;
     devices.forEach(function (d) {
+      if (d.id === selectedId) stillThere = true;
       var tr = document.createElement("tr");
+      tr.className = "clickable" + (d.id === selectedId ? " selected" : "");
+      tr.title = "Show graphs";
       var badge = el("span", null, "badge " + d.status);
       badge.appendChild(el("span", null, "dot"));
       badge.appendChild(document.createTextNode(d.status === "unknown" ? "pending" : d.status));
@@ -106,8 +119,9 @@
       tr.appendChild(el("td", d.name));
       tr.appendChild(el("td", d.host));
       tr.appendChild(el("td", d.check_type === "tcp" ? "TCP " + d.port : "Ping"));
-      tr.appendChild(el("td", d.latency_ms == null ? "-" : d.latency_ms.toFixed(1) + " ms"));
-      tr.appendChild(el("td", d.uptime_24h == null ? "-" : d.uptime_24h + " %"));
+      tr.appendChild(el("td", fixed(d.latency_ms, 1, " ms")));
+      tr.appendChild(el("td", fixed(d.loss_pct, 0, " %")));
+      tr.appendChild(el("td", d.uptime_24h === null || d.uptime_24h === undefined ? "-" : d.uptime_24h + " %"));
       tr.appendChild(el("td", ago(d.last_checked)));
       var actions = el("td"); actions.className = "admin-only";
       if (role === "admin") {
@@ -120,8 +134,14 @@
         actions.appendChild(del);
       } else { actions.hidden = true; }
       tr.appendChild(actions);
+      tr.addEventListener("click", function (ev) {
+        if (ev.target.tagName === "BUTTON") return;
+        selectDevice(d);
+        tr.classList.add("selected");
+      });
       body.appendChild(tr);
     });
+    if (selectedId !== null && !stillThere) { selectedId = null; $("detail").hidden = true; }
   }
 
   function renderIncidents(items) {
@@ -136,6 +156,86 @@
       list.appendChild(li);
     });
   }
+
+  // ---- device detail: charts and warning limits ---------------------------------
+
+  function selectDevice(d) {
+    selectedId = d.id;
+    $("detail-title").textContent = d.name + " (" + d.host + ")";
+    $("t-latency").value = d.latency_warn_ms === null || d.latency_warn_ms === undefined ? "" : d.latency_warn_ms;
+    $("t-loss").value = d.loss_warn_pct === null || d.loss_warn_pct === undefined ? "" : d.loss_warn_pct;
+    $("thresholds-msg").textContent = "";
+    $("detail").hidden = false;
+    Array.prototype.forEach.call(document.querySelectorAll("#devices tr"), function (tr) {
+      tr.classList.remove("selected");
+    });
+    updateRangeButtons();
+    loadMetrics();
+    $("detail").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  function updateRangeButtons() {
+    Array.prototype.forEach.call(document.querySelectorAll("#range-buttons button"), function (b) {
+      var active = b.getAttribute("data-range") === range;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+  }
+
+  function loadMetrics() {
+    if (selectedId === null) return;
+    var id = selectedId, r = range;
+    api("GET", "/api/devices/" + id + "/metrics?range=" + r)
+      .then(function (m) { if (id === selectedId && r === range) drawCharts(m); })
+      .catch(function () { /* keep the previous charts */ });
+  }
+
+  function drawCharts(m) {
+    var to = m.server_time, from = to - m.seconds, withDate = m.range === "7d";
+    $("t-latency").placeholder = "Latency limit (default " + m.default_latency_warn_ms + " ms)";
+    $("t-loss").placeholder = "Loss limit (default " + m.default_loss_warn_pct + " %)";
+    var common = { points: m.points, from: from, to: to, bucket: m.bucket_seconds, withDate: withDate };
+    NMDCharts.lineChart($("chart-latency"), Object.assign({}, common, {
+      label: "Latency and jitter", limit: m.latency_warn_ms,
+      series: [
+        { key: "latency_max", label: "max", unit: " ms", cls: "line-max" },
+        { key: "latency_avg", label: "avg", unit: " ms", cls: "line-main" },
+        { key: "jitter_ms", label: "jitter", unit: " ms", cls: "line-jitter" }
+      ]
+    }));
+    NMDCharts.lineChart($("chart-loss"), Object.assign({}, common, {
+      label: "Packet loss", yMax: 100, limit: m.loss_warn_pct,
+      series: [{ key: "loss_pct", label: "loss", unit: " %", cls: "line-loss" }]
+    }));
+    NMDCharts.lineChart($("chart-uptime"), Object.assign({}, common, {
+      label: "Uptime", yMax: 100,
+      series: [{ key: "uptime_pct", label: "uptime", unit: " %", cls: "line-up" }]
+    }));
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll("#range-buttons button"), function (b) {
+    b.addEventListener("click", function () {
+      range = b.getAttribute("data-range");
+      updateRangeButtons();
+      loadMetrics();
+    });
+  });
+
+  $("thresholds-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var lat = $("t-latency").value.trim(), loss = $("t-loss").value.trim();
+    var payload = { latency_warn_ms: lat === "" ? null : Number(lat), loss_warn_pct: loss === "" ? null : Number(loss) };
+    if ((payload.latency_warn_ms !== null && isNaN(payload.latency_warn_ms)) ||
+        (payload.loss_warn_pct !== null && isNaN(payload.loss_warn_pct))) {
+      $("thresholds-msg").textContent = "Limits must be numbers.";
+      return;
+    }
+    api("PUT", "/api/devices/" + selectedId + "/thresholds", payload)
+      .then(function () { $("thresholds-msg").textContent = "Saved. Leave a box empty to use the default."; loadMetrics(); })
+      .catch(function (e) { $("thresholds-msg").textContent = e.message; });
+  });
+
+  // ---- login, logout, add device ------------------------------------------------
 
   $("login-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
@@ -163,6 +263,7 @@
       .catch(function (e) { $("add-error").textContent = e.message; });
   });
 
+  updateRangeButtons();
   loadToken();
   if (token) { showApp(); } else { showLogin(); }
 })();

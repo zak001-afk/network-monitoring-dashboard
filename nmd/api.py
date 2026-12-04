@@ -158,6 +158,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             "range": range, "seconds": seconds, "bucket_seconds": bucket,
             "server_time": int(time.time()),
             "latency_warn_ms": latency_limit, "loss_warn_pct": loss_limit,
+            "default_latency_warn_ms": settings.latency_warn_ms,
+            "default_loss_warn_pct": settings.loss_warn_pct,
             "points": db.device_metrics(conn, device_id, range),
         }
 

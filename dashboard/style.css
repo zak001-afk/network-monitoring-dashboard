@@ -1,10 +1,10 @@
 :root {
   --bg: #f4f6f8; --card: #ffffff; --text: #1c2430; --muted: #66707d; --line: #e1e5ea;
-  --up: #1a9c52; --down: #d83a3a; --unknown: #8a94a1; --accent: #2457d6;
+  --up: #1a9c52; --down: #d83a3a; --unknown: #8a94a1; --degraded: #c98600; --accent: #2457d6;
 }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #11151b; --card: #1a2029; --text: #e6e9ee; --muted: #98a2b0; --line: #2b3440;
-          --up: #3ecf7a; --down: #ff6b6b; --unknown: #8a94a1; --accent: #6b92ff; }
+          --up: #3ecf7a; --down: #ff6b6b; --unknown: #8a94a1; --degraded: #f0b429; --accent: #6b92ff; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; padding: 16px; background: var(--bg); color: var(--text);
@@ -31,7 +31,7 @@ button.danger { background: transparent; color: var(--down); border: 1px solid v
 .stat { padding: 10px 16px; border-radius: 10px; background: var(--card); border: 1px solid var(--line);
         font-weight: 600; border-left-width: 6px; }
 .stat span { font-size: 1.4rem; margin-right: 4px; }
-.stat.up { border-left-color: var(--up); } .stat.down { border-left-color: var(--down); }
+.stat.up { border-left-color: var(--up); } .stat.degraded { border-left-color: var(--degraded); } .stat.down { border-left-color: var(--down); }
 .stat.unknown { border-left-color: var(--unknown); }
 .updated { margin-left: auto; color: var(--muted); font-size: 0.85rem; }
 .table-wrap { overflow-x: auto; }
@@ -40,8 +40,38 @@ th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--line
 th { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: .04em; }
 .badge { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--unknown); }
-.badge.up .dot { background: var(--up); } .badge.down .dot { background: var(--down); }
-.badge.up { color: var(--up); } .badge.down { color: var(--down); } .badge.unknown { color: var(--unknown); }
+.badge.up .dot { background: var(--up); } .badge.degraded .dot { background: var(--degraded); } .badge.down .dot { background: var(--down); }
+.badge.up { color: var(--up); } .badge.degraded { color: var(--degraded); } .badge.down { color: var(--down); } .badge.unknown { color: var(--unknown); }
 .incidents { list-style: none; margin: 0; padding: 0; }
 .incidents li { padding: 8px 0; border-bottom: 1px solid var(--line); }
 [hidden] { display: none !important; }
+
+h3 { font-size: 0.9rem; margin: 16px 0 4px; color: var(--muted); font-weight: 600; }
+.small { font-size: 0.85rem; }
+tr.clickable { cursor: pointer; }
+tr.clickable:hover, tr.selected { background: var(--bg); }
+.detail-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.detail-head h2 { margin: 0; }
+.range { display: flex; gap: 6px; }
+.range button { padding: 5px 12px; }
+.range button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.chart-box { min-height: 40px; }
+svg.chart { width: 100%; height: auto; display: block; }
+svg.chart .grid { stroke: var(--line); stroke-width: 1; }
+svg.chart .axis-text { fill: var(--muted); font-size: 11px; }
+svg.chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+svg.chart .line-main { stroke: var(--accent); } svg.chart .dot.line-main { fill: var(--accent); }
+svg.chart .line-max { stroke: var(--muted); opacity: 0.55; stroke-width: 1.5; }
+svg.chart .dot.line-max { fill: var(--muted); }
+svg.chart .line-jitter { stroke: var(--degraded); stroke-dasharray: 3 3; }
+svg.chart .dot.line-jitter { fill: var(--degraded); }
+svg.chart .line-loss { stroke: var(--down); } svg.chart .dot.line-loss { fill: var(--down); }
+svg.chart .line-up { stroke: var(--up); } svg.chart .dot.line-up { fill: var(--up); }
+svg.chart .limit { stroke: var(--degraded); stroke-width: 1.5; stroke-dasharray: 6 4; }
+svg.chart .hover-line { stroke: var(--muted); stroke-width: 1; }
+svg.chart .readout { fill: var(--text); font-size: 11px; }
+svg.chart .overlay { fill: transparent; }
+@media (max-width: 600px) {
+  /* the chart is scaled down on a phone, so its text is made larger to stay readable */
+  svg.chart .axis-text, svg.chart .readout { font-size: 15px; }
+}

@@ -25,6 +25,7 @@
 
     <section class="summary">
       <div class="stat up"><span id="n-up">0</span> up</div>
+      <div class="stat degraded"><span id="n-degraded">0</span> degraded</div>
       <div class="stat down"><span id="n-down">0</span> down</div>
       <div class="stat unknown"><span id="n-unknown">0</span> pending</div>
       <div class="updated" id="updated"></div>
@@ -35,13 +36,39 @@
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>Status</th><th>Name</th><th>Host</th><th>Check</th><th>Latency</th>
+            <tr><th>Status</th><th>Name</th><th>Host</th><th>Check</th><th>Latency</th><th>Loss</th>
                 <th>Uptime 24h</th><th>Last check</th><th class="admin-only"></th></tr>
           </thead>
           <tbody id="devices"></tbody>
         </table>
       </div>
       <p id="no-devices" class="muted" hidden>No devices yet.</p>
+      <p class="muted small">Click a device to see its graphs.</p>
+    </section>
+
+    <section class="card" id="detail" hidden>
+      <div class="detail-head">
+        <h2 id="detail-title"></h2>
+        <div class="range" id="range-buttons">
+          <button type="button" class="secondary" data-range="1h">1 hour</button>
+          <button type="button" class="secondary" data-range="24h">24 hours</button>
+          <button type="button" class="secondary" data-range="7d">7 days</button>
+        </div>
+      </div>
+      <h3>Latency and jitter (ms)</h3>
+      <div id="chart-latency" class="chart-box"></div>
+      <h3>Packet loss (%)</h3>
+      <div id="chart-loss" class="chart-box"></div>
+      <h3>Uptime (%)</h3>
+      <div id="chart-uptime" class="chart-box"></div>
+      <p class="muted small">The dashed line is the warning limit. Staying above it makes the device
+        <strong>degraded</strong>.</p>
+      <form id="thresholds-form" class="inline admin-only" hidden>
+        <input id="t-latency" type="number" min="1" max="60000" step="any" placeholder="Latency limit (ms)">
+        <input id="t-loss" type="number" min="0" max="100" step="any" placeholder="Loss limit (%)">
+        <button type="submit">Save limits</button>
+      </form>
+      <p id="thresholds-msg" class="muted small" role="status"></p>
     </section>
 
     <section class="card admin-only" hidden>
@@ -63,6 +90,7 @@
     </section>
   </main>
 
+  <script src="charts.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
