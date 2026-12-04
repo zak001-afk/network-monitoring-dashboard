@@ -2,7 +2,7 @@
 
 - [x] **Phase 1: core monitoring.** Ping and TCP checks, dashboard, incidents, email alerts, secure login with roles.
 - [ ] **Phase 0: lab.** Build the virtual network to monitor (pfSense, Linux servers, two VLANs). Network diagram and IP plan in `docs/`.
-- [ ] **Phase 2: performance.** Latency, jitter and packet-loss graphs, configurable thresholds.
+- [x] **Phase 2: performance.** Latency, jitter and packet-loss graphs, configurable thresholds, degraded status.
 - [ ] **Phase 3: SNMP.** Interface traffic, CPU and memory from routers and servers (SNMPv3).
 - [ ] **Phase 4: security features.** Subnet discovery with nmap, rogue device alerts, new open port alerts.
 - [ ] **Phase 5: smart detection.** Anomaly detection (moving average and standard deviation), trend warnings.

@@ -4,9 +4,9 @@ A self-built network monitoring system (BTS Réseaux Informatiques project). It 
 devices and services on a network, shows their state on a live web dashboard, keeps a
 history of incidents, and sends an alert when something goes down or comes back.
 
-**Status: phase 1** (availability monitoring, secure login, email alerts). See
-[docs/roadmap.md](docs/roadmap.md) for what comes next (SNMP, discovery, anomaly
-detection, HTTPS reverse proxy, ...).
+**Status: phase 2** (availability and performance monitoring with graphs, secure login,
+email alerts). See [docs/roadmap.md](docs/roadmap.md) for what comes next (SNMP,
+discovery, anomaly detection, HTTPS reverse proxy, ...).
 
 ## How it works
 
@@ -20,11 +20,15 @@ detection, HTTPS reverse proxy, ...).
  browser  <--- HTTP (JSON + static page) ---  API (FastAPI) --+
 ```
 
-- **collector** (`nmd/collector.py`): every few seconds, pings or connects to each device,
-  stores the result, and alerts on state changes. A device is marked DOWN only after
-  several failed checks in a row, which avoids false alarms from a single lost packet.
+- **collector** (`nmd/collector.py`): every few seconds, checks each device and stores the
+  result. A ping check sends a burst of 4 packets and records latency, **packet loss** and
+  **jitter**. A device is marked DOWN only after several failed checks in a row, which avoids
+  false alarms from a single lost packet. A device that answers but is slow or lossy is
+  marked **DEGRADED** (yellow). Alerts are sent only when the state changes.
 - **API** (`nmd/api.py`): login, device management, status, history and incidents.
-- **dashboard** (`dashboard/`): plain HTML/CSS/JS page served by the API.
+- **dashboard** (`dashboard/`): plain HTML/CSS/JS page served by the API. Click a device to see
+  latency, jitter, packet loss and uptime graphs (1 hour, 24 hours, 7 days). The charts are
+  drawn by a small SVG library in `dashboard/charts.js`, with no outside dependencies.
 - **database**: SQLite file (standard library, no extra server needed in phase 1).
 
 More detail in [docs/architecture.md](docs/architecture.md).
@@ -89,6 +93,30 @@ uvicorn nmd.api:create_app --factory --host 127.0.0.1 --port 8000
 
 Open <http://127.0.0.1:8000>.
 
+## Performance monitoring (degraded status)
+
+A device is **degraded** when it still answers but, for `NMD_DEGRADED_THRESHOLD` checks in a
+row, its average latency is above the latency limit or its packet loss is above the loss
+limit. It returns to normal on the first good check. Alert emails are sent for `DEGRADED` and
+`NORMAL` as well as `DOWN` and `RECOVERED`.
+
+- Defaults: 100 ms latency, 20 % loss (each check sends 4 pings, so one lost packet is 25 %).
+  Change them in `.env` (`NMD_LATENCY_WARN_MS`, `NMD_LOSS_WARN_PCT`, `NMD_DEGRADED_THRESHOLD`).
+- Admins can set different limits per device in the device's graph view (a satellite link
+  can be allowed 800 ms, for example). An empty box means "use the default".
+- On Windows, `ping` reports whole milliseconds only, so jitter looks coarse there. On Linux
+  it is accurate.
+
+## Updating from an earlier version
+
+```bash
+git pull
+pip install -r requirements.txt     # inside your virtual environment
+```
+
+Then stop and restart the collector and the web server. The database is upgraded
+automatically on start; your devices, users and history are kept.
+
 ## Email alerts
 
 Fill in the `NMD_SMTP_*` and `NMD_ALERT_*` variables in `.env`. With Gmail, use
@@ -102,13 +130,17 @@ python -m pytest
 ```
 
 The tests cover password hashing, tokens, login lockout, host validation, ping output
-parsing, the DOWN/RECOVERED logic (including false-alarm protection) and the database.
+parsing (including loss and jitter), the DOWN/RECOVERED and DEGRADED/NORMAL logic (including
+false-alarm protection), the graph data queries and the upgrade of an older database.
 
 ## Demo idea
 
 1. Add your router, a server and a web service (TCP port 80).
 2. Shut one down. After `NMD_FAIL_THRESHOLD` checks the dashboard turns red and the alert email arrives.
 3. Start it again. The dashboard turns green and a recovery email reports how long it was down.
+4. Degrade a link on purpose (for example, on a Linux VM: `sudo tc qdisc add dev eth0 root netem delay 200ms loss 30%`,
+   removed with `sudo tc qdisc del dev eth0 root`). The device turns yellow and the graphs show
+   the latency and loss rising.
 
 ## Project layout
 
@@ -122,5 +154,5 @@ docs/        architecture and roadmap (add your network diagram and report here)
 ## Known limits of phase 1
 
 - SQLite shared between two containers is fine for a lab; phase 6 moves to PostgreSQL.
-- Ping uses the system `ping` command; TCP checks are plain connects.
+- Ping uses the system `ping` command; TCP checks are plain connects (loss is 0 % or 100 %).
 - No HTTPS yet (see the roadmap).
