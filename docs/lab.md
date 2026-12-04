@@ -1,87 +1,118 @@
 # Lab network
 
-A virtual network built in VirtualBox. The monitoring dashboard runs on its own VM and
-watches the other machines, so every demo (device down, link degraded) happens on a
-realistic network instead of on a single PC.
+A small virtual network built in VirtualBox. The monitoring dashboard runs on the Windows
+host and watches four Ubuntu Server virtual machines, so every demo (device down, service
+down, degraded link) happens on real machines instead of on a single PC.
+
+This is the **simplified** version of the lab: one flat host-only network, no firewall VM.
+The original two-network OPNsense plan is described at the end as an optional extension.
 
 ## Topology
 
 ```
-                     Internet (through the host PC)
-                                |
-                          [ firewall ]            OPNsense
-                          WAN: NAT (DHCP)
-                         /              \
-          LAN1 192.168.10.1/24      LAN2 192.168.20.1/24
-          network "srv-net"         network "usr-net"
-            |      |      |                |
-        monitor   srv1   srv2           client1
-          .10      .11    .12             .21
+              Windows host
+        dashboard + collector
+          192.168.56.1/24
+                 |
+        host-only network 192.168.56.0/24
+        (VirtualBox Host-Only Ethernet Adapter)
+          /       |       |       \
+     monitor     srv1    srv2   client1
+      .101       .102    .103    .104
 ```
 
-The two networks are VirtualBox *Internal Networks*. They separate the traffic the same way
-VLANs would, and all traffic between them has to pass through the firewall. (Real 802.1Q
-VLAN tagging would need a managed switch and is not part of this lab.)
+- All five machines (Windows + four VMs) are on the same VirtualBox **Host-Only** network.
+- Windows reaches the VMs directly; the dashboard monitors them over this network.
+- Addresses are handed out by VirtualBox's built-in DHCP server on the host-only adapter
+  (range `192.168.56.101` to `192.168.56.254`).
+- Each VM also has a second VirtualBox *Internal Network* adapter (`lab-net`), left over
+  from the original firewall plan. It is not configured and not used in this version.
 
 ## Machines
 
-| VM | Role | OS | RAM | Network adapter(s) | IP address |
-|----|------|----|-----|--------------------|-----------|
-| firewall | router and firewall | OPNsense | 1 GB | 1: NAT (WAN), 2: `srv-net`, 3: `usr-net` | WAN: DHCP, 192.168.10.1, 192.168.20.1 |
-| monitor | runs this dashboard | Ubuntu Server 24.04 | 2 GB | `srv-net` | 192.168.10.10 |
-| srv1 | web server (nginx) | Ubuntu Server 24.04 | 1 GB | `srv-net` | 192.168.10.11 |
-| srv2 | SSH and DNS server | Ubuntu Server 24.04 | 1 GB | `srv-net` | 192.168.10.12 |
-| client1 | user PC | Ubuntu Server 24.04 | 1 GB | `usr-net` | 192.168.20.21 |
+| VM | Role | OS | RAM | Network adapter(s) | Address |
+|----|------|----|-----|--------------------|---------|
+| Windows host | dashboard + collector | Windows | - | host-only `192.168.56.1` | `192.168.56.1` |
+| monitor | monitored Ubuntu server | Ubuntu Server 26.04.1 LTS | 2 GB | 1: `lab-net` (unused), 2: host-only | `192.168.56.101` |
+| srv1 | SSH server (nginx later) | Ubuntu Server 26.04.1 LTS | 1 GB | 1: `lab-net` (unused), 2: host-only | `192.168.56.102` |
+| srv2 | SSH server | Ubuntu Server 26.04.1 LTS | 1 GB | 1: `lab-net` (unused), 2: host-only | `192.168.56.103` |
+| client1 | user PC | Ubuntu Server 26.04.1 LTS | 1 GB | 1: `lab-net` (unused), 2: host-only | `192.168.56.104` |
 
-- Gateway for `srv-net` machines: 192.168.10.1. Gateway for `usr-net`: 192.168.20.1.
-- DNS server for all machines: the firewall (192.168.10.1 / 192.168.20.1) at first.
-- Machines get fixed addresses (netplan), not DHCP, so the monitor always finds them.
-- The firewall gives the lab machines internet access through its WAN NAT.
+- The host-only interface inside the VMs is `enp0s8`; the unused internal interface is `enp0s3`.
+- The addresses are DHCP leases, not fixed. They normally stay the same while the host is
+  running; check with `ip -br a` after a reboot.
+- No gateway or DNS is needed: the dashboard only talks to the VMs on the local network.
 
-## Firewall rules (target)
+## Dashboard
 
-| From | To | Allowed |
-|------|----|---------|
-| `usr-net` | srv1 | HTTP (80), HTTPS (443) |
-| `usr-net` | srv2 | DNS (53) |
-| `usr-net` | monitor | HTTPS only (the dashboard) |
-| `usr-net` | anything else on `srv-net` | blocked |
-| `srv-net` | `usr-net` | blocked (except replies to allowed traffic) |
-| monitor | all lab machines | ICMP, SNMP (161), TCP checks |
-| everything | internet | allowed through NAT |
+Runs on the Windows host from the project folder:
+
+```powershell
+# terminal 1
+.venv\Scripts\python.exe -m nmd.collector
+
+# terminal 2
+.venv\Scripts\python.exe -m uvicorn nmd.api:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+Open <http://127.0.0.1:8000>.
+
+Devices configured in the dashboard:
+
+| Device | Check | Target |
+|--------|-------|--------|
+| monitor | ping | `192.168.56.101` |
+| srv1 | ping | `192.168.56.102` |
+| srv2 | ping | `192.168.56.103` |
+| client1 | ping | `192.168.56.104` |
+| srv1 SSH | TCP 22 | `192.168.56.102` |
+| srv2 SSH | TCP 22 | `192.168.56.103` |
+
+The collector checks every 15 seconds and marks a device DOWN after 3 failed checks
+(`NMD_CHECK_INTERVAL` and `NMD_FAIL_THRESHOLD` in `.env`).
 
 ## Build checklist
 
-- [ ] `ubuntu-base` VM installed (1 GB RAM, 1 CPU, 12 GB disk, OpenSSH server), then shut down
-- [ ] Clone `ubuntu-base` four times: `monitor`, `srv1`, `srv2`, `client1` (full clones, new MAC addresses)
-- [ ] Create the `firewall` VM from the OPNsense image with three adapters
-- [ ] Assign interfaces and addresses on the firewall
-- [ ] Set fixed IPs on each Ubuntu VM
-- [ ] Check connectivity (see below)
-- [ ] Install nginx on srv1, SSH and a DNS service on srv2
-- [ ] Move the dashboard to the `monitor` VM
-- [ ] Add every lab machine to the dashboard
-- [ ] Write the firewall rules above and test them
-- [ ] Screenshots and network diagram for the report
+- [x] Install `ubuntu-base` (Ubuntu Server 26.04.1 LTS, OpenSSH server), then shut it down
+- [x] Clone it four times: `monitor`, `srv1`, `srv2`, `client1` (full clones, new MAC addresses)
+- [x] Add a host-only adapter to each VM and connect it to the VirtualBox host-only network
+- [x] Start the VMs and confirm each one gets a `192.168.56.x` address
+- [x] Ping all four VMs from Windows
+- [x] Start the collector and the API on Windows
+- [x] Add the four ping checks and the two SSH checks
+- [x] Test a device going down and coming back
+- [ ] Install nginx on srv1 and add a TCP 80 check (optional)
+- [ ] Take screenshots and draw the final diagram for the report
+- [ ] (Optional, later) rebuild the OPNsense firewall version
 
-## Connectivity tests
+## Tests performed
 
-| Test | Expected |
-|------|----------|
-| monitor pings 192.168.10.1, .11, .12 | replies |
-| monitor pings 192.168.20.1 | replies (the firewall) |
-| client1 pings 192.168.20.1 | replies |
-| client1 pings 192.168.10.11 | replies once routing is on, then follows the rules above |
-| any VM pings 8.8.8.8 | replies (through the firewall) |
-| any VM resolves `example.com` | works |
+| Test | Result |
+|------|--------|
+| Windows pings `192.168.56.101` to `.104` | all reply |
+| Dashboard shows the four VMs | all UP |
+| `srv1 SSH` and `srv2 SSH` TCP 22 checks | both UP |
+| `sudo ip link set enp0s8 down` on srv2 | srv2 and srv2 SSH turn DOWN after 3 checks (~45 s) |
+| `sudo ip link set enp0s8 up` on srv2 | both return to UP and the incident is recorded |
 
-## Demo scenarios this lab allows
+## Demo scenarios
 
-1. **Device down:** shut srv1 down, the dashboard turns red and an alert arrives.
-2. **Degraded link:** on srv1, `sudo tc qdisc add dev <interface> root netem delay 200ms loss 30%`.
-   The device turns yellow and the graphs show latency and loss rising. Remove it with
-   `sudo tc qdisc del dev <interface> root`.
-3. **Service down:** stop nginx on srv1, a TCP port 80 check fails while ping still works.
-4. **Firewall rule:** block a service on the firewall and show that the check fails.
+1. **Device down.** On a VM: `sudo ip link set enp0s8 down`. After about 45 seconds the
+   device turns red. Bring it back with `sudo ip link set enp0s8 up`; it turns green again
+   and the incident history shows the outage.
+2. **Service down.** On srv1: `sudo systemctl stop ssh`. The `srv1 SSH` TCP check fails
+   while `srv1` ping stays green. Start it again with `sudo systemctl start ssh`.
+3. **Degraded link.** On a VM:
+   `sudo tc qdisc add dev enp0s8 root netem delay 200ms loss 30%`.
+   The device turns yellow (DEGRADED) and the graphs show latency and packet loss rising.
+   Remove it with `sudo tc qdisc del dev enp0s8 root`.
+4. **Firewall rules.** Not part of this simplified version. See the optional plan below.
 
-(Add your own screenshots, the final network diagram and the real addresses you used.)
+## Optional: the original firewall plan
+
+The first plan used an OPNsense VM as a router/firewall between two internal networks
+(`srv-net 192.168.10.0/24` and `usr-net 192.168.20.0/24`), with the dashboard on the
+`monitor` VM. It was dropped to keep the lab small and reliable, but it can be rebuilt
+later: OPNsense 26.7 DVD, four adapters (NAT WAN, `srv-net`, `usr-net`, host-only
+management), and firewall rules between the two networks. The OPNsense ISO is still in
+`C:\Users\zakar\Downloads` if you want to try it.

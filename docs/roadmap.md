@@ -1,7 +1,7 @@
 # Roadmap
 
 - [x] **Phase 1: core monitoring.** Ping and TCP checks, dashboard, incidents, email alerts, secure login with roles.
-- [ ] **Phase 0: lab.** Build the virtual network to monitor (OPNsense firewall, Linux servers, two separate networks). Plan and IP addresses in [docs/lab.md](lab.md).
+- [x] **Phase 0: lab.** Build the virtual network to monitor. Simplified version: four Ubuntu Server VMs on a VirtualBox host-only network, dashboard on the Windows host. The original OPNsense firewall plan is kept as an optional extension in [docs/lab.md](lab.md).
 - [x] **Phase 2: performance.** Latency, jitter and packet-loss graphs, configurable thresholds, degraded status.
 - [ ] **Phase 3: SNMP.** Interface traffic, CPU and memory from routers and servers (SNMPv3).
 - [ ] **Phase 4: security features.** Subnet discovery with nmap, rogue device alerts, new open port alerts.
