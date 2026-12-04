@@ -131,7 +131,8 @@ python -m pytest
 
 The tests cover password hashing, tokens, login lockout, host validation, ping output
 parsing (including loss and jitter), the DOWN/RECOVERED and DEGRADED/NORMAL logic (including
-false-alarm protection), the graph data queries and the upgrade of an older database.
+false-alarm protection), the graph data queries, the upgrade of an older database, and the
+HTTP API (login, roles, device management, metrics and security headers).
 
 ## Demo idea
 
