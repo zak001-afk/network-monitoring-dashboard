@@ -37,7 +37,7 @@
       opts.body = JSON.stringify(body);
     }
     return fetch(path, opts).then(function (res) {
-      if (res.status === 401 && path !== "/api/login") { showLogin(); throw new Error("signed out"); }
+      if (res.status === 401 && path !== "/api/login") { clearToken(); showLogin(); throw new Error("signed out"); }
       if (res.status === 204) return null;
       return res.json().catch(function () { return {}; }).then(function (data) {
         if (!res.ok) throw new Error(errorText(data) || ("Error " + res.status));
